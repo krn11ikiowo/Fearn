@@ -38,7 +38,7 @@ jobs:
         run: |
           xcodebuild \
             -workspace Fearn.xcworkspace \
-            -scheme Fearn.xscheme \
+            -scheme Fearn/xcshareddata \
             -configuration Release \
             -archivePath build/Fearn.xcarchive \
             archive
