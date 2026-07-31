@@ -21,6 +21,8 @@ jobs:
       MD_APPLE_SDK_ROOT: "/Applications/Xcode_26.6.app"
 
     steps:
+      - name: awstap
+        run: brew trust aws/tap
       - name: Checkout repository
         uses: actions/checkout@v4
 
