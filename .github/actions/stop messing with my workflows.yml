@@ -1,0 +1,189 @@
+name: Fearn Project Polisher + IPA Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  polish-and-build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          clean: false
+
+      - name: Select Xcode 16.2
+        run: sudo xcode-select -s /Applications/Xcode_16.2.app
+
+      - name: Trust AWS tap
+        run: brew trust aws/tap
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+
+      # 1. VERSION BUMP WITH MAJOR ROLLOVER
+      - name: Auto-increment version with major rollover
+        run: |
+          VERSION_FILE="version.txt"
+
+          if [ ! -f "$VERSION_FILE" ]; then
+            echo "1.7.9" > "$VERSION_FILE"
+          fi
+
+          CURRENT=$(cat "$VERSION_FILE")
+          echo "Current version: $CURRENT"
+
+          MAJOR=$(echo $CURRENT | cut -d. -f1)
+          MINOR=$(echo $CURRENT | cut -d. -f2)
+          PATCH=$(echo $CURRENT | cut -d. -f3)
+
+          MINOR=$((MINOR + 1))
+
+          if [ "$MINOR" -ge 10 ]; then
+            MAJOR=$((MAJOR + 1))
+            MINOR=0
+            PATCH=0
+            echo "Major rollover triggered"
+          fi
+
+          NEW_VERSION="$MAJOR.$MINOR.$PATCH"
+          echo "New version: $NEW_VERSION"
+
+          echo "$NEW_VERSION" > "$VERSION_FILE"
+
+      - name: Commit version bump
+        run: |
+          git add version.txt
+          git commit -m "polish: bump version to $(cat version.txt)" || echo "no version changes"
+          git push || echo "nothing to push"
+
+      # 2. POLISH XML (NO SPECIAL TREATMENT BY ACTIONS)
+      - name: Polish XML files (simple normalization)
+        run: |
+          xml_files=$(find . -type f -name "*.xml" -o -name "*.xcworkspacedata" -o -name "*.xcscheme")
+          for f in $xml_files; do
+            echo "Normalizing $f"
+            sed -i '' 's/\r//' "$f" || true
+          done
+
+      - name: Commit XML polish
+        run: |
+          git add .
+          git commit -m "polish: normalize XML files" || echo "no xml changes"
+          git push || echo "nothing to push"
+
+      # 3. POLISH WORKSPACE
+      - name: Polish workspace
+        run: |
+          if [ ! -f Fearn.xcworkspace/contents.xcworkspacedata ]; then
+            mkdir -p Fearn.xcworkspace
+            cat > Fearn.xcworkspace/contents.xcworkspacedata <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<Workspace version="1.0">
+  <FileRef location="group:Fearn.xcodeproj"/>
+</Workspace>
+EOF
+          fi
+
+      - name: Commit workspace polish
+        run: |
+          git add Fearn.xcworkspace || true
+          git commit -m "polish: fix workspace structure" || echo "no workspace changes"
+          git push || echo "nothing to push"
+
+      # 4. POLISH SCHEME
+      - name: Polish scheme
+        run: |
+          mkdir -p Fearn.xcodeproj/xcshareddata/xcschemes
+          if [ ! -f Fearn.xcodeproj/xcshareddata/xcschemes/Fearn.xcscheme ]; then
+            cat > Fearn.xcodeproj/xcshareddata/xcschemes/Fearn.xcscheme <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme version="1.7">
+  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+    <BuildActionEntries>
+      <BuildActionEntry buildForRunning="YES" buildForArchiving="YES">
+        <BuildableReference
+          BuildableName="Fearn.app"
+          BlueprintName="Fearn"
+          ReferencedContainer="container:Fearn.xcodeproj">
+        </BuildableReference>
+      </BuildActionEntry>
+    </BuildActionEntries>
+  </BuildAction>
+</Scheme>
+EOF
+          fi
+
+      - name: Commit scheme polish
+        run: |
+          git add Fearn.xcodeproj/xcshareddata/xcschemes || true
+          git commit -m "polish: ensure shared scheme exists" || echo "no scheme changes"
+          git push || echo "nothing to push"
+
+      # 5. POLISH PBXPROJ HEADER
+      - name: Polish pbxproj header
+        run: |
+          pbx="Fearn.xcodeproj/project.pbxproj"
+          if [ -f "$pbx" ]; then
+            if ! grep -q "objectVersion" "$pbx"; then
+              sed -i '' '1i\
+objectVersion = 60;
+' "$pbx"
+            fi
+            if ! grep -q "rootObject" "$pbx"; then
+              echo "rootObject = 1;" >> "$pbx"
+            fi
+          fi
+
+      - name: Commit pbxproj polish
+        run: |
+          git add Fearn.xcodeproj/project.pbxproj || true
+          git commit -m "polish: fix pbxproj header" || echo "no pbxproj changes"
+          git push || echo "nothing to push"
+
+      # 6. POLISH PROJECT STRUCTURE
+      - name: Polish project structure
+        run: |
+          find . -type f -name "*.DS_Store" -delete || true
+          find . -type f -name "*.tmp" -delete || true
+
+      - name: Commit structure polish
+        run: |
+          git add . || true
+          git commit -m "polish: clean project structure" || echo "no structural changes"
+          git push || echo "nothing to push"
+
+      # 7. BUILD IPA
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install swiftlint
+
+      - name: Build Fearn (Release)
+        run: |
+          xcodebuild \
+            -workspace Fearn.xcworkspace \
+            -scheme Fearn \
+            -configuration Release \
+            -archivePath build/Fearn.xcarchive \
+            archive
+
+      - name: Export IPA
+        run: |
+          xcodebuild \
+            -exportArchive \
+            -archivePath build/Fearn.xcarchive \
+            -exportPath build/ipa \
+            -exportOptionsPlist ExportOptions.plist
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fearn-IPA
+          path: build/ipa
