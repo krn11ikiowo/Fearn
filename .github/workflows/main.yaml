@@ -32,17 +32,17 @@ jobs:
           timestamp=$(date +%s)
           branch="auto-fix/url-path-${timestamp}"
 
-          # Find .swift files that contain ".path()"
-          mapfile -t files < <(grep -RIl --line-number --include="*.swift" '\.path\(\)' . || true)
+          # Find .swift files that contain ".path()" - compatible approach
+          files=$(grep -RIl --include="*.swift" '\.path\(\)' . || echo "")
 
-          if [ ${#files[@]} -eq 0 ]; then
+          if [ -z "$files" ]; then
             echo "No .path() occurrences found in Swift files."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          echo "Found ${#files[@]} file(s) with .path():"
-          for f in "${files[@]}"; do
+          echo "Found files with .path():"
+          echo "$files" | while read -r f; do
             echo "  - $f"
             # Replace .path() with .path (simple, safe textual fix for URL.path() usage)
             # Use perl to avoid locale/sed portability issues and preserve file encoding
