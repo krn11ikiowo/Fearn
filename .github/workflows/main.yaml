@@ -1,0 +1,93 @@
+name: Auto Fix - URL.path property
+
+# Run manually or once a day
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *' # daily at 03:00 UTC
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  scan-and-fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up environment
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Scan & replace ".path()" -> ".path" in Swift files
+        id: fix
+        run: |
+          set -euo pipefail
+          mkdir -p .github/autofix
+          timestamp=$(date +%s)
+          branch="auto-fix/url-path-${timestamp}"
+
+          # Find .swift files that contain ".path()"
+          mapfile -t files < <(grep -RIl --line-number --include="*.swift" '\.path\(\)' . || true)
+
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No .path() occurrences found in Swift files."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Found ${#files[@]} file(s) with .path():"
+          for f in "${files[@]}"; do
+            echo "  - $f"
+            # Replace .path() with .path (simple, safe textual fix for URL.path() usage)
+            # Use perl to avoid locale/sed portability issues and preserve file encoding
+            perl -0777 -pe 's/\.path\(\)/.path/g' -i "$f"
+          done
+
+          # Show diffs (for logs)
+          git --no-pager diff --color=always || true
+
+          # Create branch, commit and push
+          git checkout -b "$branch"
+          git add --all
+          if git diff --staged --quiet; then
+            echo "No staged changes to commit (nothing changed after replacement)."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git commit -m "Auto-fix: replace URL.path() -> URL.path to fix compile errors"
+          git push --set-upstream origin "$branch"
+
+          # Output branch name for subsequent steps
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Create Pull Request (if changes were pushed)
+        if: steps.fix.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          branch="${{ steps.fix.outputs.branch }}"
+
+          repo="${{ github.repository }}"
+          title="Auto-fix: URL.path property"
+          body="Automated change: replaced occurrences of '.path()' with '.path' in Swift files to fix compile errors.\n\nPlease review before merging."
+
+          # Use REST API to create pull request
+          data=$(jq -n --arg t "$title" --arg h "$branch" --arg b "$body" --arg base "main" '{title:$t, head:$h, base:$base, body:$b}')
+          resp=$(curl -sS -H "Authorization: token ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" \
+            -d "$data" "https://api.github.com/repos/${repo}/pulls")
+          pr_url=$(echo "$resp" | jq -r .html_url)
+          if [ "$pr_url" = "null" ] || [ -z "$pr_url" ]; then
+            echo "Failed to create PR. Response:"
+            echo "$resp"
+            exit 1
+          fi
+          echo "Pull Request created: $pr_url"
