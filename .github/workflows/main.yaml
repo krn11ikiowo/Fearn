@@ -26,7 +26,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Scan & replace ".path()" -> ".path" in Swift files
+      - name: Scan & replace ".path()" -> ".path" across the repository (Swift files only)
         id: fix
         run: |
           set -euo pipefail
@@ -34,11 +34,11 @@ jobs:
           timestamp=$(date +%s)
           branch="auto-fix/url-path-${timestamp}"
 
-          # Find tracked .swift files that contain ".path()" to avoid scanning vendored or build artefacts
-          files=$(git ls-files '*.swift' | xargs -r grep -Il --line-number '\.path\(\)' || echo "")
+          # Find tracked files in the repository that contain ".path()" (use git ls-files to avoid vendored/build files)
+          files=$(git ls-files | xargs -r grep -Il '\.path\(\)' || true)
 
           if [ -z "$files" ]; then
-            echo "No .path() occurrences found in Swift files."
+            echo "No .path() occurrences found in tracked files."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -46,9 +46,16 @@ jobs:
           echo "Found files with .path():"
           echo "$files" | while read -r f; do
             echo "  - $f"
-            # Replace .path() with .path (simple, safe textual fix for URL.path() usage)
-            # Use perl to avoid locale/sed portability issues and preserve file encoding
-            perl -0777 -pe 's/\.path\(\)/.path/g' -i "$f"
+            # Only perform the automated replacement in Swift-like files to avoid accidental changes in other languages or docs
+            case "$f" in
+              *.swift|*.playground|*.swiftinterface|*.h|*.m|*.mm)
+                # Use perl to avoid locale/sed portability issues and preserve file encoding
+                perl -0777 -pe "s/\.path\(\)/.path/g" -i "$f"
+                ;;
+              *)
+                echo "Skipping non-Swift file: $f"
+                ;;
+            esac
           done
 
           # Show diffs (for logs)
@@ -65,13 +72,15 @@ jobs:
             exit 0
           fi
 
-          git commit -m "Auto-fix: replace URL.path() -> URL.path to fix compile errors"
+          # Create commit with list of changed files in the message
+          changed_files=$(git diff --staged --name-only | tr '\n' ',' | sed 's/,$//')
+          git commit -m "Auto-fix: replace URL.path() -> URL.path in: ${changed_files}"
 
-          # Ensure push uses the provided GITHUB_TOKEN credentials from actions/checkout
-          # Fallback: explicitly set remote URL with token if persist-credentials isn't available
+          # Push branch using the checkout credentials (persist-credentials: true)
           if git push --set-upstream origin "$branch"; then
             :
           else
+            # Fallback: explicit token-based remote
             if [ -n "${GITHUB_TOKEN-}" ]; then
               remote_url="https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
               git remote set-url origin "$remote_url"
@@ -98,7 +107,7 @@ jobs:
           title="Auto-fix: URL.path property"
           body="Automated change: replaced occurrences of '.path()' with '.path' in Swift files to fix compile errors.\n\nPlease review before merging."
 
-          # Use REST API to create pull request
+          # Use REST API to create pull request (base set to main — change if your default branch differs)
           data=$(jq -n --arg t "$title" --arg h "$branch" --arg b "$body" --arg base "main" '{title:$t, head:$h, base:$base, body:$b}')
           resp=$(curl -sS -H "Authorization: token ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json" \
             -d "$data" "https://api.github.com/repos/${repo}/pulls")
