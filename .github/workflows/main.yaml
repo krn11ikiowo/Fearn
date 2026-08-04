@@ -17,7 +17,9 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
         with:
+          token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
+          persist-credentials: true
 
       - name: Set up environment
         run: |
@@ -32,8 +34,8 @@ jobs:
           timestamp=$(date +%s)
           branch="auto-fix/url-path-${timestamp}"
 
-          # Find .swift files that contain ".path()" - compatible approach
-          files=$(grep -RIl --include="*.swift" '\.path\(\)' . || echo "")
+          # Find tracked .swift files that contain ".path()" to avoid scanning vendored or build artefacts
+          files=$(git ls-files '*.swift' | xargs -r grep -Il --line-number '\.path\(\)' || echo "")
 
           if [ -z "$files" ]; then
             echo "No .path() occurrences found in Swift files."
@@ -55,6 +57,8 @@ jobs:
           # Create branch, commit and push
           git checkout -b "$branch"
           git add --all
+
+          # If nothing staged, nothing to do
           if git diff --staged --quiet; then
             echo "No staged changes to commit (nothing changed after replacement)."
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -62,7 +66,21 @@ jobs:
           fi
 
           git commit -m "Auto-fix: replace URL.path() -> URL.path to fix compile errors"
-          git push --set-upstream origin "$branch"
+
+          # Ensure push uses the provided GITHUB_TOKEN credentials from actions/checkout
+          # Fallback: explicitly set remote URL with token if persist-credentials isn't available
+          if git push --set-upstream origin "$branch"; then
+            :
+          else
+            if [ -n "${GITHUB_TOKEN-}" ]; then
+              remote_url="https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+              git remote set-url origin "$remote_url"
+              git push --set-upstream origin "$branch"
+            else
+              echo "Failed to push branch and GITHUB_TOKEN is not available."
+              exit 1
+            fi
+          fi
 
           # Output branch name for subsequent steps
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
