@@ -12,8 +12,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          token: ${{ secrets.SECRET_PERSONAL_TOKEN }}
 
-      - name: Commit XML Files (simple + retry)
+      - name: Commit XML Files (PAT + staged-check)
+        env:
+          PAT: ${{ secrets.SECRET_PERSONAL_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -29,25 +34,15 @@ jobs:
           echo "🔍 Staging all other repairs..."
           git add . || true
 
-          echo "🔍 Attempting first commit..."
-          if git commit -m "Auto-repair: XML + workspace + scheme + pbxproj"; then
-            echo "✅ First commit succeeded."
-            git push || true
-          else
-            echo "⚠️ No changes detected. Retrying XML commit..."
-
-            echo "🔁 Second pass: force-add XML files..."
-            git add "*.xml" || true
-            git add "**/*.xml" || true
-            git add "**/*.xcworkspacedata" || true
-            git add "**/*.xcscheme" || true
-            git add . || true
-
-            echo "🔄 Attempting second commit..."
-            if git commit -m "Auto-repair retry: XML commit"; then
-              echo "✅ Second commit succeeded."
-              git push || true
-            else
-              echo "❌ No XML changes after retry. Continuing to build."
-            fi
+          # Only commit if there are staged changes
+          if git diff --staged --quiet; then
+            echo "ℹ️ No changes to commit"
+            exit 0
           fi
+
+          echo "🔧 Committing changes..."
+          git commit -m "Auto-repair: XML + workspace + scheme + pbxproj"
+
+          echo "🚀 Pushing changes using PAT (push will trigger other workflows)"
+          BRANCH=$(git rev-parse --abbrev-ref HEAD || echo "main")
+          git push "https://x-access-token:${PAT}@github.com/${{ github.repository }}" "HEAD:${BRANCH}"
