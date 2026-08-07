@@ -1,35 +1,52 @@
+name: Commit XML Files (Auto-repair)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  commit-xml:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Commit XML Files (simple + retry)
         run: |
+          set -euo pipefail
+
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
 
-        echo "🔍 Staging XML files..."
-         git add "*.xml" || true
+          echo "🔍 Staging XML files..."
+          git add "*.xml" || true
           git add "**/*.xml" || true
-           git add "**/*.xcworkspacedata" || true
-            git add "**/*.xcscheme" || true
+          git add "**/*.xcworkspacedata" || true
+          git add "**/*.xcscheme" || true
 
           echo "🔍 Staging all other repairs..."
-         git add .
+          git add . || true
 
           echo "🔍 Attempting first commit..."
           if git commit -m "Auto-repair: XML + workspace + scheme + pbxproj"; then
             echo "✅ First commit succeeded."
-            git push
+            git push || true
           else
             echo "⚠️ No changes detected. Retrying XML commit..."
 
             echo "🔁 Second pass: force-add XML files..."
-          git add "*.xml" || true
+            git add "*.xml" || true
             git add "**/*.xml" || true
-             git add "**/*.xcworkspacedata" || true
-             git add "**/*.xcscheme" || true
-              git add .
+            git add "**/*.xcworkspacedata" || true
+            git add "**/*.xcscheme" || true
+            git add . || true
 
             echo "🔄 Attempting second commit..."
             if git commit -m "Auto-repair retry: XML commit"; then
               echo "✅ Second commit succeeded."
-              git push
+              git push || true
             else
               echo "❌ No XML changes after retry. Continuing to build."
             fi
