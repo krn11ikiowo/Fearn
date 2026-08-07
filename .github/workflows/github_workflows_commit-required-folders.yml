@@ -78,15 +78,14 @@ jobs:
               git add -- "$item" || continue
             fi
 
-            # Only commit if there are staged changes
-            if git diff --cached --quiet; then
-              echo "No changes staged for $item; skipping commit."
+            # Attempt to commit; only skip if nothing was added (file no longer exists)
+            if git rev-parse --verify HEAD:"$item" &>/dev/null; then
+              COMMIT_MSG="chore: add required item $item for IPA validation"
+              git commit -m "$COMMIT_MSG" || true
+            else
+              echo "Item $item not found in repository; skipping commit."
               git reset -- "$item" || true
-              continue
             fi
-
-            COMMIT_MSG="chore: add required item $item for IPA validation"
-            git commit -m "$COMMIT_MSG" || true
 
             # Push this commit to the new branch
             git push --set-upstream origin "$BRANCH"
