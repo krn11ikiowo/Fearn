@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- placeholder provisioning profile to make the .app payload look complete -->
+<provisioning>
+	<name>Placeholder Provisioning</name>
+</provisioning>

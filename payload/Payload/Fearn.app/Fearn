@@ -1,0 +1,4 @@
+#!/bin/sh
+# Placeholder executable stub for Fearn app
+# This file is not a real Mach-O binary; it's a placeholder so the Payload structure exists.
+echo "Placeholder executable for Fearn" > /dev/null
