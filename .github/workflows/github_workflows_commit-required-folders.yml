@@ -1,0 +1,103 @@
+name: Commit required folders and source files for IPA validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  collect-and-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Find and commit required folders and source files
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "Searching for candidate folders and files to commit..."
+
+          # Candidate folders typically required for building/validating an IPA
+          REQUIRED_FOLDERS=(
+            "Sources" "App" "AppDelegate" "Frameworks" "Modules" "Resources" "Assets.xcassets"
+            "Support" "Scripts" "Libraries" "ThirdParty" "Vendor" "Pods" "Carthage" "fastlane"
+          )
+
+          # Candidate file globs that often indicate valid source or project files
+          FILE_GLOBS=("*.swift" "*.xcodeproj" "Package.swift" "Podfile" "Cartfile" "Info.plist" "*.entitlements" "AppIcon.appiconset")
+
+          mkdir -p .gha-collect
+          TMPLIST=.gha-collect/paths-raw.txt
+          : > "$TMPLIST"
+
+          # Add folders that exist
+          for f in "${REQUIRED_FOLDERS[@]}"; do
+            if [ -e "$f" ]; then
+              echo "$f" >> "$TMPLIST"
+            fi
+          done
+
+          # Use git ls-files to list repository-tracked files matching globs
+          for g in "${FILE_GLOBS[@]}"; do
+            git ls-files -- "$g" >> "$TMPLIST" || true
+          done
+
+          # Deduplicate and remove empty lines
+          sort -u "$TMPLIST" | sed '/^$/d' > .gha-collect/paths.txt
+
+          if [ ! -s .gha-collect/paths.txt ]; then
+            echo "No candidate folders or files found to commit. Exiting."
+            exit 0
+          fi
+
+          echo "Found these items to commit:"
+          cat .gha-collect/paths.txt
+
+          # Create a timestamped branch so we don't immediately change default branch history
+          BRANCH="collect-required-$(date -u +%Y%m%d%H%M%S)"
+          git switch -c "$BRANCH"
+
+          # Commit each item separately and push after each commit
+          while IFS= read -r item; do
+            if [ -z "$item" ]; then continue; fi
+            # If it's a directory, add its contents
+            if [ -d "$item" ]; then
+              git add -- "$item"
+            else
+              git add -- "$item" || continue
+            fi
+
+            # Only commit if there are staged changes
+            if git diff --cached --quiet; then
+              echo "No changes staged for $item; skipping commit."
+              git reset -- "$item" || true
+              continue
+            fi
+
+            COMMIT_MSG="chore: add required item $item for IPA validation"
+            git commit -m "$COMMIT_MSG" || true
+
+            # Push this commit to the new branch
+            git push --set-upstream origin "$BRANCH"
+          done < .gha-collect/paths.txt
+
+          echo "All found items have been committed to branch $BRANCH (one commit per item where applicable)."
+
+      - name: Create PR comment (optional)
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            core.info('Workflow finished. If a branch was created with changes, open a PR to merge the collected items back into the default branch for IPA validation.')
