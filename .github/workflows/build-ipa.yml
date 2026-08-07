@@ -12,10 +12,12 @@ permissions:
 jobs:
   build:
     runs-on: macos-latest
+    env:
+      TEAM_ID: ${{ secrets.TEAM_ID }}
     
     steps:
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
       
       - name: Set up Python
         uses: actions/setup-python@v4
@@ -24,26 +26,36 @@ jobs:
       
       - name: Install dependencies
         run: |
-          brew install openssl zip
+          set -euxo pipefail
+          brew install openssl zip || true
           python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            python -m pip install -r requirements.txt
+          fi
+          python3 -m pip list
       
       - name: Generate certificates and provisioning profile
         run: |
+          set -euxo pipefail
           python3 fearn_cert_provisioning_generator.py \
             --bundle-id "com.krnlthemodder.fearn" \
-            --team-id "XXXXXXXXXX" \
+            --team-id "${{ secrets.TEAM_ID }}" \
             --name "Fearn" \
             --verbose
       
       - name: Clean up previous builds
         run: |
+          set -euxo pipefail
           rm -rf Payload/
           rm -f Fearn-*.ipa
           echo "Cleaned up previous build artifacts"
       
       - name: Build IPA
         run: |
+          set -euxo pipefail
           echo "Starting IPA build..."
+          which python3 || true
+          python3 --version || true
           python3 fearn_ipa_builder.py \
             --name "Fearn" \
             --bundle-id "com.krnlthemodder.fearn" \
@@ -52,22 +64,31 @@ jobs:
             --validate \
             --verbose
           echo "IPA build completed"
-          ls -lah Fearn-*.ipa
+          ls -lah Fearn-*.ipa || true
       
       - name: Sign IPA
         run: |
+          set -euxo pipefail
           echo "Starting IPA signing..."
+          IPA_FILE=$(ls Fearn-*.ipa 2>/dev/null | head -n1 || true)
+          if [ -z "$IPA_FILE" ]; then
+            echo "No IPA file found matching Fearn-*.ipa"
+            ls -lah || true
+            exit 1
+          fi
+          echo "Using IPA: $IPA_FILE"
           python3 fearn_signer.py resign \
-            -i Fearn-1.7.0.ipa \
+            -i "$IPA_FILE" \
             -c "Fearn Self-Signed" \
             -o Fearn-1.7.0-signed.ipa \
             -p certs/Fearn.mobileprovision \
             --verbose
           echo "IPA signing completed"
-          ls -lah Fearn-1.7.0-signed.ipa
+          ls -lah Fearn-1.7.0-signed.ipa || true
       
       - name: Verify IPA contents
         run: |
+          set -euxo pipefail
           echo "Verifying IPA contents..."
           unzip -l Fearn-1.7.0-signed.ipa | head -20
           echo "Total file count in IPA:"
@@ -83,7 +104,6 @@ jobs:
           tag_name: v1.7.0-${{ github.run_number }}
           body: |
             # Fearn v1.7.0 Build ${{ github.run_number }}
-            
             
             - `Fearn-1.7.0-signed.ipa` - Signed IPA ready for sideloading
             - `Fearn.p12` - Certificate (Password: fearn123)
